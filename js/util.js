@@ -37,12 +37,29 @@ export function dataCurta(ts) {
 /** Texto aleatório curto (ids de sessão). */
 export const aleatorio = () => Math.random().toString(36).slice(2, 10);
 
-/** Só aceita fotos https (a do Google). */
-export const fotoSegura = url => (/^https:\/\//.test(url || "") ? url : "");
+/**
+ * Foto do Google (https://lh3.googleusercontent.com/...). Link de qualquer outro site é recusado:
+ * senão alguém poria uma "foto" no próprio servidor e descobriria o IP de quem abre o chat.
+ */
+export const fotoSegura = url => {
+  try {
+    const u = new URL(url || "");
+    return u.protocol === "https:" && (u.hostname === "googleusercontent.com" || u.hostname.endsWith(".googleusercontent.com")) ? u.href : "";
+  } catch { return ""; }
+};
 
-/** Imagem guardada no banco: aceita link https ou imagem embutida (data:image/...;base64). Nada de javascript: etc. */
+/** Imagem guardada no banco: só imagem embutida (data:image/...;base64) ou a foto do Google. Nada de javascript:, SVG ou links de fora. */
 export const imagemSegura = url =>
-  (/^https:\/\//.test(url || "") || /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(url || "") ? url : "");
+  (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(url || "") ? url : fotoSegura(url));
+
+/**
+ * Arquivo anexado (data:...;base64). Sempre devolve como "application/octet-stream",
+ * então o navegador só BAIXA o arquivo: nunca abre como página (um .html com script, por exemplo).
+ */
+export const arquivoSeguro = dados => {
+  const m = /^data:[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,([a-z0-9+/=]+)$/i.exec(dados || "");
+  return m ? "data:application/octet-stream;base64," + m[1] : "";
+};
 
 /**
  * Cria o avatar de uma pessoa: foto se tiver, senão as iniciais coloridas.

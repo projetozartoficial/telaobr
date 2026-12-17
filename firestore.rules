@@ -54,17 +54,90 @@ service cloud.firestore {
     // Meu cargo é maior que o de uid?
     function acimaDe(dados, uid) { return nivel(cargoEm(dados, eu())) > nivel(cargoEm(dados, uid)); }
 
+    // Cargos que eu posso dar / cujas permissões posso mudar (sempre ABAIXO do meu)
+    function cargosAbaixoDe(cargo) {
+      return {'dono': ['admin', 'mod', 'membro'], 'admin': ['mod', 'membro'], 'mod': ['membro'], 'membro': []}[cargo];
+    }
+    // Dar cargo: muda UMA pessoa por vez, que esteja abaixo de mim, para um cargo abaixo do meu.
+    // (Assim ninguém se promove, nem promove alguém pro próprio nível, nem rebaixa quem está acima.)
+    // (o site informa quem é a pessoa em "alvo"; a regra confere que só o cargo dela mudou)
+    function mudancaDeCargoValida() {
+      let antes = resource.data.get('cargos', {});
+      let depois = request.resource.data.get('cargos', {});
+      let alvo = request.resource.data.alvo;
+      return depois is map && alvo is string
+        && depois.diff(antes).affectedKeys() == [alvo].toSet()
+        && cargoNovoValido(alvo, depois);
+    }
+    function cargoNovoValido(alvo, depois) {
+      return alvo in resource.data.membros && acimaDe(resource.data, alvo)
+        && (!(alvo in depois) || depois[alvo] in cargosAbaixoDe(cargoEm(resource.data, eu())));
+    }
+    // Mudar permissões: só dos cargos abaixo do meu, e só com as chaves e valores conhecidos
+    function permissoesValidas() {
+      let antes = resource.data.get('permissoes', {});
+      let depois = request.resource.data.get('permissoes', {});
+      return depois is map
+        && depois.diff(antes).affectedKeys().hasOnly(cargosAbaixoDe(cargoEm(resource.data, eu())))
+        && tabelaValida(depois.get('admin', {})) && tabelaValida(depois.get('mod', {})) && tabelaValida(depois.get('membro', {}));
+    }
+    function tabelaValida(t) {
+      return t is map
+        && t.keys().hasOnly(['criarCanais', 'gerenciarCanais', 'fixar', 'apagarMensagens', 'enviarArquivos',
+                             'transmitir', 'expulsar', 'banir', 'gerenciarCargos'])
+        && t.values().hasOnly([true, false]);
+    }
+
     function mudou() { return request.resource.data.diff(resource.data).affectedKeys(); }
     function entraram() { return request.resource.data.membros.toSet().difference(resource.data.membros.toSet()); }
     function sairam()   { return resource.data.membros.toSet().difference(request.resource.data.membros.toSet()); }
 
-    // Mensagem válida (texto até 2000 letras; anexos até ~900 KB no total do documento)
+    // Mensagem nova válida. Só aceita os campos que o site usa: ninguém cria mensagem
+    // já fixada, com reações falsas, com horário absurdo ou com campos inventados.
     function mensagemValida(d) {
       return d.uid == eu()
+        && d.keys().hasOnly(['uid', 'nome', 'foto', 'texto', 'ts', 'reacoes', 'fixada', 'respondendo',
+                             'imagem', 'imagemNome', 'arquivo', 'tipo'])
         && d.texto is string && d.texto.size() <= 2000
-        && d.ts is number;
+        && (d.texto.size() > 0 || temAnexo(d))
+        // horário: no máximo 1 dia de diferença do relógio do Google (aceita relógio errado do celular)
+        && d.ts is number && d.ts > request.time.toMillis() - 86400000 && d.ts < request.time.toMillis() + 86400000
+        && (!('nome' in d) || (d.nome is string && d.nome.size() <= 60))
+        && (!('foto' in d) || (d.foto is string && d.foto.size() <= 2048))
+        && d.get('fixada', false) == false
+        && d.get('reacoes', {}) == {}
+        && (!('respondendo' in d) || (d.respondendo is map
+              && d.respondendo.keys().hasOnly(['id', 'uid', 'nome', 'texto'])
+              && d.respondendo.get('texto', '') is string && d.respondendo.get('texto', '').size() <= 200
+              && d.respondendo.get('nome', '') is string && d.respondendo.get('nome', '').size() <= 60))
+        && (!('imagem' in d) || (d.imagem is string && d.imagem.matches('data:image/(png|jpeg|jpg|webp|gif);base64,.*')))
+        && (!('imagemNome' in d) || (d.imagemNome is string && d.imagemNome.size() <= 200))
+        && (!('arquivo' in d) || (d.arquivo is map
+              && d.arquivo.keys().hasOnly(['nome', 'tamanho', 'dados'])
+              && d.arquivo.nome is string && d.arquivo.nome.size() <= 200
+              && d.arquivo.tamanho is number && d.arquivo.tamanho > 0 && d.arquivo.tamanho <= 750000
+              && d.arquivo.dados is string && d.arquivo.dados.matches('data:[^,]*;base64,.*')))
+        // aviso automático "Fulano entrou no servidor": não dá pra usar pra escrever outra coisa
+        && (!('tipo' in d) || (d.tipo == 'sistema' && d.texto.size() <= 90 && d.texto.matches('.* entrou no servidor')
+              && !temAnexo(d)));
     }
     function temAnexo(d) { return 'imagem' in d || 'arquivo' in d; }
+
+    // Reagir: mexe em UM emoji por vez (o site diz qual em "reacaoEm"), e só põe ou tira
+    // a MINHA reação. Ninguém apaga a reação dos outros nem reage em nome de outra pessoa.
+    function reacaoValida() {
+      let antes = resource.data.get('reacoes', {});
+      let depois = request.resource.data.reacoes;
+      let emoji = request.resource.data.reacaoEm;
+      return mudou().hasOnly(['reacoes', 'reacaoEm'])
+        && depois is map && depois.size() <= 40 && emoji is string
+        && depois.diff(antes).affectedKeys() == [emoji].toSet()
+        && umEmojiValido(emoji, antes.get(emoji, []), depois.get(emoji, []));
+    }
+    function umEmojiValido(emoji, quemAntes, quemDepois) {
+      return emoji.size() <= 16 && quemDepois is list && quemDepois.size() <= 200
+        && quemDepois.toSet().difference(quemAntes.toSet()).union(quemAntes.toSet().difference(quemDepois.toSet())) == [eu()].toSet();
+    }
 
     // Só o autor edita, e só o texto (até 2000 letras)
     function edicaoValida() {
@@ -77,35 +150,71 @@ service cloud.firestore {
 
     // ---------------------------------------------------------- senha do TURN
     // Fica aqui (e não no código do site) pra não aparecer no GitHub.
-    // Só quem entrou com Google lê. Quem salvar primeiro (pela janela "Sua conta")
-    // vira o dono da configuração, e só ele pode trocar depois.
+    // Só o dono da configuração e os AMIGOS dele (amizade aceita no Telão) leem.
+    // Quem salvar primeiro (pela janela "Sua conta") vira o dono, e só ele pode trocar depois.
+    function amizadeAceita(id) {
+      let caminho = /databases/$(database)/documents/amizades/$(id);
+      return exists(caminho) && get(caminho).data.status == 'aceita';
+    }
+    // o id da amizade é "uidA_uidB" em ordem; testa as duas ordens (só uma existe)
+    function amigoDe(outro) {
+      return outro is string && (amizadeAceita(eu() + '_' + outro) || amizadeAceita(outro + '_' + eu()));
+    }
+    function turnValido(d) {
+      return d.usuario is string && d.usuario.size() <= 200 && d.senha is string && d.senha.size() <= 200
+        && (!('regiao' in d) || (d.regiao is string && d.regiao.matches('[a-z0-9-]{2,30}')));
+    }
     match /config/turn {
-      allow read: if logado();
+      allow read: if logado() && (resource.data.dono == eu() || amigoDe(resource.data.dono));
       allow create: if logado()
         && request.resource.data.dono == eu()
         && request.resource.data.keys().hasOnly(['usuario', 'senha', 'regiao', 'dono'])
-        && request.resource.data.usuario is string && request.resource.data.senha is string;
+        && turnValido(request.resource.data);
       allow update: if logado()
         && resource.data.dono == eu()
         && request.resource.data.dono == eu()
-        && request.resource.data.keys().hasOnly(['usuario', 'senha', 'regiao', 'dono']);
+        && request.resource.data.keys().hasOnly(['usuario', 'senha', 'regiao', 'dono'])
+        && turnValido(request.resource.data);
       allow delete: if false;
     }
 
     // ---------------------------------------------------------- perfis
+    function CAMPOS_PERFIL() {
+      return ['nome', 'apelido', 'foto', 'fotoPropria', 'visto', 'status', 'codigo', 'consentimento'];
+    }
+    // Confere só os campos que estão sendo gravados agora (campos = quais mudaram)
+    function perfilValido(d, campos) {
+      return (!('nome' in campos) || (d.nome is string && d.nome.size() <= 60))
+        && (!('apelido' in campos) || (d.apelido is string && d.apelido.size() <= 40))
+        && (!('foto' in campos) || (d.foto is string && d.foto.size() <= 100000))
+        && (!('fotoPropria' in campos) || (d.fotoPropria is string && d.fotoPropria.size() <= 100000))
+        && (!('visto' in campos) || d.visto is number)
+        && (!('status' in campos) || d.status in ['online', 'afk'])
+        && (!('consentimento' in campos) || d.consentimento is map)
+        && (!('codigo' in campos) || codigoMeu(d.codigo));
+    }
+    // o código mostrado no perfil tem que ser um código que é MEU de verdade
+    function codigoMeu(c) {
+      return c is string && get(/databases/$(database)/documents/codigos/$(c)).data.uid == eu();
+    }
     match /usuarios/{uid} {
-      allow read: if logado();
-      // cada um mexe só no próprio perfil; apelido curto e foto leve
-      allow write: if logado() && eu() == uid
-        && (!('nome' in request.resource.data) || request.resource.data.nome.size() <= 60)
-        && (!('apelido' in request.resource.data) || request.resource.data.apelido.size() <= 40)
-        && (!('foto' in request.resource.data) || request.resource.data.foto.size() <= 100000)
-        && (!('fotoPropria' in request.resource.data) || request.resource.data.fotoPropria.size() <= 100000);
+      // abrir o perfil de alguém pelo id: sim. Listar TODOS os usuários do Telão: não.
+      allow get: if logado();
+      allow list: if false;
+      // cada um mexe só no próprio perfil, só nos campos que o site usa
+      // (não existe campo de "admin", "cargo" ou "plano" no perfil: quem tentar gravar um é recusado)
+      allow create: if logado() && eu() == uid
+        && request.resource.data.keys().hasOnly(CAMPOS_PERFIL())
+        && perfilValido(request.resource.data, request.resource.data.keys());
+      allow update: if logado() && eu() == uid
+        && mudou().hasOnly(CAMPOS_PERFIL())
+        && perfilValido(request.resource.data, mudou());
       // "Excluir minha conta" (LGPD): cada um apaga o próprio perfil
       allow delete: if logado() && eu() == uid;
     }
 
     // ---------------------------------------------------------- servidores
+    function nomeValido(n) { return n is string && n.size() > 0 && n.size() <= 40; }
     match /servidores/{sid} {
       allow read: if logado() && eu() in resource.data.membros;
 
@@ -113,44 +222,58 @@ service cloud.firestore {
       allow create: if logado()
         && request.resource.data.dono == eu()
         && request.resource.data.membros == [eu()]
-        && request.resource.data.nome is string
-        && request.resource.data.nome.size() > 0
-        && request.resource.data.nome.size() <= 40;
+        && request.resource.data.keys().hasOnly(['nome', 'dono', 'membros', 'cargos', 'banidos', 'permissoes', 'criadoEm', 'capa', 'capaAjuste'])
+        && request.resource.data.get('cargos', {}) == {}
+        && request.resource.data.get('banidos', []) == []
+        && nomeValido(request.resource.data.nome);
 
       allow update: if logado() && (
-        // Dono: muda tudo (nome, capa…), menos passar o servidor pra outra pessoa
+        // Dono: muda nome, capa, cargos, permissões, banidos…, menos passar o servidor pra outra
+        // pessoa ou enfiar gente no servidor sem convite
         (resource.data.dono == eu() && request.resource.data.dono == resource.data.dono
-          && (!('capa' in request.resource.data) || request.resource.data.capa.size() <= 900000))
+          && entraram().size() == 0
+          && nomeValido(request.resource.data.nome)
+          && (!('capa' in request.resource.data) || (request.resource.data.capa is string && request.resource.data.capa.size() <= 900000))
+          && (!('permissoes' in request.resource.data) || (tabelaValida(request.resource.data.permissoes.get('admin', {}))
+              && tabelaValida(request.resource.data.permissoes.get('mod', {})) && tabelaValida(request.resource.data.permissoes.get('membro', {}))))
+          && (!('cargos' in request.resource.data) || request.resource.data.cargos.values().hasOnly(['admin', 'mod'])))
 
         // Entrar pelo convite (só a si mesmo e se não estiver banido)
         || (mudou().hasOnly(['membros']) && entraram() == [eu()].toSet() && sairam().size() == 0
-            && !(eu() in resource.data.get('banidos', [])))
+            && !(eu() in resource.data.get('banidos', []))
+            && request.resource.data.membros.size() <= 300)
 
-        // Sair do servidor (só a si mesmo)
-        || (mudou().hasOnly(['membros']) && sairam() == [eu()].toSet() && entraram().size() == 0)
+        // Sair do servidor (só a si mesmo; o dono não "sai", ele exclui o servidor)
+        || (mudou().hasOnly(['membros']) && sairam() == [eu()].toSet() && entraram().size() == 0
+            && resource.data.dono != eu())
 
-        // Expulsar alguém de cargo menor
-        || (eu() in resource.data.membros && mudou().hasOnly(['membros'])
-            && entraram().size() == 0 && sairam().size() == 1
+        // Expulsar alguém de cargo menor ("alvo" = quem saiu)
+        || (eu() in resource.data.membros && mudou().hasOnly(['membros', 'alvo'])
+            && entraram().size() == 0 && sairam() == [request.resource.data.alvo].toSet()
             && podeEm(resource.data, 'expulsar')
-            && acimaDe(resource.data, sairam().toList()[0]))
+            && acimaDe(resource.data, request.resource.data.alvo))
 
         // Banir alguém de cargo menor (sai dos membros e entra nos banidos)
-        || (eu() in resource.data.membros && mudou().hasOnly(['membros', 'banidos'])
-            && entraram().size() == 0 && sairam().size() == 1
+        || (eu() in resource.data.membros && mudou().hasOnly(['membros', 'banidos', 'alvo'])
+            && entraram().size() == 0 && sairam() == [request.resource.data.alvo].toSet()
             && request.resource.data.banidos.toSet().difference(resource.data.get('banidos', []).toSet()) == sairam()
             && podeEm(resource.data, 'banir')
-            && acimaDe(resource.data, sairam().toList()[0]))
+            && acimaDe(resource.data, request.resource.data.alvo))
 
         // Desbanir
         || (eu() in resource.data.membros && mudou().hasOnly(['banidos'])
             && resource.data.get('banidos', []).toSet().hasAll(request.resource.data.banidos)
             && podeEm(resource.data, 'banir'))
 
-        // Dar cargos e mudar permissões (ninguém vira dono por aqui)
-        || (eu() in resource.data.membros && mudou().hasOnly(['cargos', 'permissoes'])
+        // Dar cargo (só abaixo do meu; ninguém se promove)
+        || (eu() in resource.data.membros && mudou().hasOnly(['cargos', 'alvo'])
             && podeEm(resource.data, 'gerenciarCargos')
-            && !('dono' in request.resource.data.get('cargos', {}).values()))
+            && mudancaDeCargoValida())
+
+        // Mudar permissões (só dos cargos abaixo do meu)
+        || (eu() in resource.data.membros && mudou().hasOnly(['permissoes'])
+            && podeEm(resource.data, 'gerenciarCargos')
+            && permissoesValidas())
       );
 
       allow delete: if logado() && resource.data.dono == eu();
@@ -160,12 +283,17 @@ service cloud.firestore {
         allow read: if membro(sid);
         allow create: if pode(sid, 'criarCanais')
           && request.resource.data.tipo in ['texto', 'voz']
-          && request.resource.data.nome is string
-          && request.resource.data.nome.size() > 0 && request.resource.data.nome.size() <= 40;
-        allow update: if pode(sid, 'gerenciarCanais')
+          && nomeValido(request.resource.data.nome);
+        allow update: if (pode(sid, 'gerenciarCanais') && nomeValido(request.resource.data.nome)
+                          && request.resource.data.tipo in ['texto', 'voz'])
           // qualquer membro grava o resumo da última mensagem (é assim que os outros veem "mensagem nova")
-          || (membro(sid) && mudou().hasOnly(['ultima']) && request.resource.data.ultima.uid == eu());
+          || (membro(sid) && mudou().hasOnly(['ultima']) && resumoValido(request.resource.data.ultima));
         allow delete: if pode(sid, 'gerenciarCanais');
+
+        function resumoValido(u) {
+          return u is map && u.uid == eu() && u.size() <= 12
+            && (!('texto' in u) || (u.texto is string && u.texto.size() <= 200));
+        }
 
         // ---------- mensagens do canal
         match /mensagens/{msg} {
@@ -173,10 +301,10 @@ service cloud.firestore {
           allow create: if membro(sid) && mensagemValida(request.resource.data)
             && (!temAnexo(request.resource.data) || pode(sid, 'enviarArquivos'));
           allow update: if membro(sid) && (
-            // qualquer membro reage
-            mudou().hasOnly(['reacoes'])
+            // qualquer membro reage (só a própria reação)
+            reacaoValida()
             // fixar/desafixar
-            || (mudou().hasOnly(['fixada']) && pode(sid, 'fixar'))
+            || (mudou().hasOnly(['fixada']) && request.resource.data.fixada is bool && pode(sid, 'fixar'))
             // o autor edita o texto
             || edicaoValida()
           );
@@ -200,7 +328,8 @@ service cloud.firestore {
 
       // ---------- sinais da conexão de voz/vídeo: só o destinatário lê e apaga
       match /sinais/{sinal} {
-        allow create: if membro(sid) && request.resource.data.de == eu();
+        allow create: if membro(sid) && request.resource.data.de == eu()
+          && request.resource.data.para in srv(sid).membros;
         allow read, delete: if logado() && resource.data.para == eu();
       }
     }
@@ -260,14 +389,20 @@ service cloud.firestore {
       allow get: if participo();
       allow list: if logado() && eu() in resource.data.membros; // a busca "minhas conversas"
       allow create, update: if participo() && amigos()
-        && request.resource.data.membros.toSet() == conversa.split('_').toSet();
+        && request.resource.data.membros.toSet() == conversa.split('_').toSet()
+        && request.resource.data.keys().hasOnly(['membros', 'ultima'])
+        && (!('ultima' in request.resource.data) || (request.resource.data.ultima is map
+              && request.resource.data.ultima.get('texto', '') is string && request.resource.data.ultima.get('texto', '').size() <= 200));
       // apagar a conversa (ao excluir a conta)
       allow delete: if participo();
 
       match /mensagens/{msg} {
         allow read: if participo();
         allow create: if participo() && amigos() && mensagemValida(request.resource.data);
-        allow update: if participo() && (mudou().hasOnly(['reacoes', 'fixada']) || edicaoValida());
+        allow update: if participo() && (
+          reacaoValida()
+          || (mudou().hasOnly(['fixada']) && request.resource.data.fixada is bool)
+          || edicaoValida());
         allow delete: if participo() && resource.data.uid == eu();
       }
 

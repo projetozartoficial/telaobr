@@ -6,7 +6,7 @@ import { marcarFala } from "./fala.js";
 import { addDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, srvCol, srvDoc } from "./firebase.js";
 import { S, parar, servidorAtual } from "./estado.js";
 import { LIMITES, MODELOS } from "./config.js";
-import { $, aviso, confirmar, criarAvatar, doModelo, menuFlutuante, aoEscolher } from "./util.js";
+import { $, aviso, confirmar, criarAvatar, doModelo, menuFlutuante, aoEscolher, fotoSegura } from "./util.js";
 import { ehCelular } from "./compat.js";
 import { pode } from "./permissoes.js";
 import { perfil } from "./perfis.js";
@@ -47,8 +47,8 @@ export function ouvirCanais(sid) {
       if (texto) {
         S.anunciarEntrada = null;
         addDoc(srvCol(sid, "canais", texto[0], "mensagens"), {
-          uid: S.user.uid, nome: S.nome, foto: S.foto, tipo: "sistema",
-          texto: `${S.nome} entrou no servidor`, ts: Date.now(),
+          uid: S.user.uid, nome: S.nome.slice(0, 60), foto: fotoSegura(S.foto), tipo: "sistema",
+          texto: `${S.nome.slice(0, 60)} entrou no servidor`, ts: Date.now(),
         }).catch(() => {});
       }
     }

@@ -226,3 +226,16 @@ O TURN é uma "ponte" pra quando a rede de alguém não deixa a conexão direta.
 - **Cookies:** só armazenamento essencial. O aviso de cookies tem Aceitar/Recusar e pode ser reaberto em "Preferências de cookies". Se um dia quiser Google Analytics, ponha o ID em `ANALYTICS_ID` (`js/config.js`): ele só carrega pra quem aceitar — e atualize `cookies.html` antes.
 - **Direitos do titular (LGPD art. 18):** em Sua conta → "Baixar meus dados" (arquivo JSON) e "Excluir minha conta" (apaga perfil, código, amizades, mensagens da pessoa, servidores dos quais ela é dona e a conta de login). Pedidos por e-mail: projetozart@gmail.com.
 - **Acessibilidade:** link "Pular para o conteúdo", títulos em ordem, rótulos em todos os campos, foco visível, menus com teclado (setas e Esc), contraste mínimo 4,5:1 nos textos.
+
+## 8. Segurança (auditoria de dezembro de 2026)
+
+O Telão não tem servidor próprio: quem protege os dados são as **regras do Firestore** (`firestore.rules`). Por isso, **sempre que atualizar o site, publique o `firestore.rules` junto** (Firebase → Firestore Database → Regras → Publicar).
+
+- **Cargos:** ninguém se promove nem mexe em quem está no mesmo nível ou acima. Dar cargo, expulsar e banir mandam um campo `alvo` (quem foi afetado) que as regras conferem.
+- **Reações:** cada um só põe ou tira a própria reação (o site manda `reacaoEm` com o emoji).
+- **Mensagens:** só os campos que o site usa; nada de mensagem já fixada, com reações falsas, horário absurdo, imagem de site de fora ou aviso de sistema falso.
+- **Perfis:** dá pra abrir um perfil pelo id, mas não listar todos os usuários. Não existe campo de "admin"/"plano" no perfil: quem tentar gravar é recusado.
+- **Senha do TURN** (`config/turn`): só o dono da configuração e os **amigos dele no Telão** leem. Quem não é seu amigo conecta só pelo STUN do Google.
+- **Na tela:** tudo que as pessoas digitam aparece como texto (nunca como código), arquivos só são baixados (nunca abertos como página), e imagens só aparecem se forem embutidas ou foto do Google. Há uma CSP (Content-Security-Policy) nas páginas como segunda barreira.
+- **Códigos de amigo** novos têm 8 caracteres sorteados (mais de 800 bilhões de combinações).
+- **Nunca** ponha senha ou chave no código: o `.gitignore` já bloqueia arquivos `.env`. A `apiKey` do `config.js` é pública por natureza (só identifica o projeto).

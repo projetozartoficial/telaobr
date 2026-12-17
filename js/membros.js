@@ -97,21 +97,21 @@ function abrirMenuMembro(ancora, uid) {
 async function mudarCargo(uid, cargo) {
   const cargos = { ...(servidorAtual().cargos || {}) };
   if (cargo === "membro") delete cargos[uid]; else cargos[uid] = cargo;
-  await updateDoc(srvDoc(S.atual), { cargos })
+  await updateDoc(srvDoc(S.atual), { cargos, alvo: uid })
     .then(() => aviso(`${perfil(uid).nome} agora é ${CARGOS[cargo].rotulo}.`))
     .catch(() => aviso("Você não tem permissão pra mudar cargos."));
 }
 
 async function expulsar(uid) {
   if (!await confirmar(`${perfil(uid).nome} pode voltar se receber um convite.`, { titulo: `Expulsar ${perfil(uid).nome}?`, botao: "Expulsar" })) return;
-  await updateDoc(srvDoc(S.atual), { membros: arrayRemove(uid) })
+  await updateDoc(srvDoc(S.atual), { membros: arrayRemove(uid), alvo: uid })
     .then(() => aviso("Membro expulso."))
     .catch(() => aviso("Você não tem permissão pra expulsar."));
 }
 
 async function banir(uid) {
   if (!await confirmar(`${perfil(uid).nome} não vai conseguir voltar nem com convite (dá pra desbanir depois).`, { titulo: `Banir ${perfil(uid).nome}?`, botao: "Banir" })) return;
-  await updateDoc(srvDoc(S.atual), { membros: arrayRemove(uid), banidos: arrayUnion(uid) })
+  await updateDoc(srvDoc(S.atual), { membros: arrayRemove(uid), banidos: arrayUnion(uid), alvo: uid })
     .then(() => aviso("Membro banido."))
     .catch(() => aviso("Você não tem permissão pra banir."));
 }

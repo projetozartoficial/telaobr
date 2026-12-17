@@ -20,7 +20,8 @@ import { avisar, atualizarTitulo } from "./avisos.js";
 
 // sem 0/O, 1/I/L: fácil de ditar e de digitar
 const LETRAS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const gerarCodigo = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), n => LETRAS[n % LETRAS.length]).join("");
+// 8 caracteres sorteados com crypto: mais de 1 trilhão de combinações (impossível sair chutando)
+const gerarCodigo = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), n => LETRAS[n % LETRAS.length]).join("");
 const limparCodigo = texto => (texto || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
 
 /** Garante que eu tenho um código de amigo (cria na primeira vez). */
@@ -139,7 +140,7 @@ async function desfazer(uid) {
 
 async function adicionarPorCodigo(textoCodigo) {
   const codigo = limparCodigo(textoCodigo);
-  if (codigo.length < 4) return aviso("Digite o código do seu amigo (6 letras/números).");
+  if (codigo.length < 4) return aviso("Digite o código do seu amigo (6 a 8 letras/números).");
   if (codigo === S.meuCodigo) return aviso("Esse é o seu código 😄 Mande ele pro seu amigo.");
   const snap = await getDoc(doc(db, "codigos", codigo)).catch(() => null);
   if (!snap?.exists()) return aviso("Código não encontrado. Confira as letras.");

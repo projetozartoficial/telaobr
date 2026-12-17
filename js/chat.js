@@ -8,7 +8,7 @@ import { S, parar } from "./estado.js";
 import { LIMITES, REACOES_RAPIDAS } from "./config.js";
 import {
   $, cor, criarAvatar, dataCurta, aviso, doModelo, textoRico, comprimirImagem, lerArquivo,
-  tamanhoLegivel, menuFlutuante, confirmar, fotoSegura, corTexto,
+  tamanhoLegivel, menuFlutuante, confirmar, fotoSegura, corTexto, imagemSegura, arquivoSeguro,
 } from "./util.js";
 import { ehCelular } from "./compat.js";
 import { pode, cargoDe } from "./permissoes.js";
@@ -148,7 +148,7 @@ function criarMensagem(m, junta, nomes) {
 
   // nome e foto ATUAIS da pessoa (se ela trocou o apelido, as mensagens antigas acompanham)
   const atual = m.uid === S.user.uid ? { nome: S.nome, foto: S.foto } : S.perfis.get(m.uid);
-  const nomeAutor = atual?.nome || m.nome;
+  const nomeAutor = atual?.nome || nomeDe(m.uid, m.nome);
   li.prepend(criarAvatar(nomeAutor, atual?.foto || m.foto, { classe: "avatar msg__avatar" }));
   const autor = li.querySelector(".msg__autor");
   autor.textContent = nomeAutor;
@@ -165,7 +165,7 @@ function criarMensagem(m, junta, nomes) {
   if (m.respondendo) {
     const ref = li.querySelector(".msg__resposta");
     ref.hidden = false;
-    ref.querySelector(".msg__resposta-autor").textContent = m.respondendo.nome;
+    ref.querySelector(".msg__resposta-autor").textContent = nomeDe(m.respondendo.uid, m.respondendo.nome);
     ref.querySelector(".msg__resposta-texto").textContent = m.respondendo.texto || "📎 anexo";
     ref.addEventListener("click", () => irParaMensagemCarregando(m.respondendo.id));
   }
@@ -182,20 +182,22 @@ function criarMensagem(m, junta, nomes) {
     }
   } else caixaTexto.remove();
 
-  if (m.imagem) {
+  const imagem = imagemSegura(m.imagem);
+  if (imagem) {
     const img = document.createElement("img");
     img.className = "msg__imagem";
-    img.src = m.imagem;
-    img.alt = m.imagemNome ? `Imagem: ${m.imagemNome}` : `Imagem enviada por ${m.nome}`;
+    img.src = imagem;
+    img.alt = m.imagemNome ? `Imagem: ${m.imagemNome}` : `Imagem enviada por ${nomeAutor}`;
     img.loading = "lazy";
-    img.addEventListener("click", () => abrirImagem(m.imagem, img.alt));
+    img.addEventListener("click", () => abrirImagem(imagem, img.alt));
     li.querySelector(".msg__anexo").append(img);
   }
-  if (m.arquivo) {
+  const dadosArquivo = arquivoSeguro(m.arquivo?.dados);
+  if (dadosArquivo) {
     const a = document.createElement("a");
     a.className = "msg__arquivo";
-    a.href = m.arquivo.dados;
-    a.download = m.arquivo.nome;
+    a.href = dadosArquivo;
+    a.download = String(m.arquivo.nome || "arquivo").replace(/[\\/:*?"<>|]/g, "_");
     a.textContent = `📎 ${m.arquivo.nome} (${tamanhoLegivel(m.arquivo.tamanho)})`;
     li.querySelector(".msg__anexo").append(a);
   }
@@ -244,7 +246,7 @@ function renderFixadas() {
   if (barra.hidden) return;
   idxFixada = Math.min(idxFixada, fixadas.length - 1);
   const m = fixadas[fixadas.length - 1 - idxFixada]; // mais recente primeiro
-  $("fixadaAutor").textContent = m.nome;
+  $("fixadaAutor").textContent = nomeDe(m.uid, m.nome);
   $("fixadaTexto").textContent = m.texto || "📎 anexo";
   $("fixadaContador").textContent = `${idxFixada + 1}/${fixadas.length}`;
   $("btFixadaAnterior").disabled = idxFixada >= fixadas.length - 1;
@@ -270,7 +272,8 @@ async function alternarReacao(m, emoji) {
   const uids = new Set(reacoes[emoji] || []);
   uids.has(S.user.uid) ? uids.delete(S.user.uid) : uids.add(S.user.uid);
   if (uids.size) reacoes[emoji] = [...uids]; else delete reacoes[emoji];
-  await updateDoc(refMensagem(m.id), { reacoes }).catch(() => aviso("Não deu pra reagir."));
+  // "reacaoEm" diz às regras qual emoji mudou (elas conferem que só a MINHA reação mudou)
+  await updateDoc(refMensagem(m.id), { reacoes, reacaoEm: emoji }).catch(() => aviso("Não deu pra reagir."));
 }
 
 async function alternarFixada(m) {
@@ -365,7 +368,7 @@ function ouvirDigitando() {
       const d = mudanca.doc.data();
       // ignora sinais abandonados (alguém que fechou a aba digitando); 10 min de folga porque o relógio de cada aparelho pode estar diferente
       if (mudanca.type === "removed" || uid === S.user.uid || Math.abs(Date.now() - d.ts) > 10 * 60_000) digitandoAgora.delete(uid);
-      else digitandoAgora.set(uid, { nome: d.nome, chegou: Date.now() });
+      else digitandoAgora.set(uid, { nome: nomeDe(uid, d.nome), chegou: Date.now() });
     }
     renderDigitando();
   }, () => {});
@@ -512,8 +515,8 @@ async function irParaMensagemCarregando(id) {
 /* ------------------------------------------------------------ responder */
 
 function responder(m) {
-  S.respondendo = { id: m.id, nome: m.nome, texto: (m.texto || "").slice(0, 120) };
-  $("respostaAutor").textContent = m.nome;
+  S.respondendo = { id: m.id, uid: m.uid, nome: nomeDe(m.uid, m.nome).slice(0, 60), texto: (m.texto || "").slice(0, 120) };
+  $("respostaAutor").textContent = S.respondendo.nome;
   $("respostaTexto").textContent = m.texto || "📎 anexo";
   $("barraResposta").hidden = false;
   $("campoMensagem").focus();
@@ -530,6 +533,39 @@ function abrirImagem(src, alt) {
   $("imagemGrande").alt = alt;
   $("dlgImagem").showModal();
 }
+
+/**
+ * Nome ATUAL da pessoa, pelo perfil dela. O nome gravado dentro da mensagem não é confiável
+ * (qualquer um poderia gravar "nome: Alice" na própria mensagem), então só é usado se a conta
+ * não existir mais.
+ */
+function nomeDe(uid, reserva = "") {
+  if (!uid) return String(reserva || "Alguém").slice(0, 60); // respostas antigas não guardavam o uid
+  if (uid === S.user?.uid) return S.nome;
+  const p = S.perfis.get(uid);
+  if (p?.nome) return p.nome;
+  if (perfisSemConta.has(uid)) return String(reserva || "Conta excluída").slice(0, 60) + " (conta excluída)";
+  return "…";
+}
+const perfisSemConta = new Set();
+
+/** Quando um perfil chega (ou some), troca os nomes que já estão na tela. */
+function atualizarNomes() {
+  const porId = new Map(S.mensagens.map(m => [m.id, m]));
+  for (const li of $("mensagens").querySelectorAll("[data-id]")) {
+    const m = porId.get(li.dataset.id);
+    if (!m) continue;
+    const autor = li.querySelector(".msg__autor");
+    if (autor && m.uid !== S.user?.uid) { autor.textContent = nomeDe(m.uid, m.nome); autor.style.color = corTexto(autor.textContent); }
+    const resp = li.querySelector(".msg__resposta-autor");
+    if (resp && m.respondendo) resp.textContent = nomeDe(m.respondendo.uid, m.respondendo.nome);
+  }
+  renderFixadas();
+}
+addEventListener("telao:perfil", e => {
+  if (e.detail?.excluido) perfisSemConta.add(e.detail.uid); else perfisSemConta.delete(e.detail?.uid);
+  if (S.chat) atualizarNomes();
+});
 
 /* ------------------------------------------------------------ enviar */
 
@@ -565,7 +601,7 @@ async function enviarArquivo(arquivo) {
       aviso("Enviando imagem…");
       const imagem = await comprimirImagem(arquivo, LIMITES.imagemLado, LIMITES.imagemQualidade);
       if (imagem.length > 950_000) return aviso("Imagem grande demais, mesmo comprimida.");
-      return enviar({ imagem, imagemNome: arquivo.name });
+      return enviar({ imagem, imagemNome: arquivo.name.slice(0, 100) });
     }
     if (arquivo.size > LIMITES.arquivoMaxBytes) return aviso(`Arquivo muito grande (máx. ${tamanhoLegivel(LIMITES.arquivoMaxBytes)}).`);
     const dados = await lerArquivo(arquivo);

@@ -9,7 +9,7 @@
  *
  * Ao adicionar um arquivo novo no site, ponha ele em ARQUIVOS e aumente a VERSAO.
  */
-const VERSAO = "telao-v3.1";
+const VERSAO = "telao-v3.2";
 
 const ARQUIVOS = [
   "./",

@@ -21,10 +21,11 @@ export function ouvirPerfis(uids) {
   for (const uid of new Set(uids)) {
     if (!uid || ouvindo.has(uid)) continue;
     ouvindo.set(uid, onSnapshot(doc(db, "usuarios", uid), snap => {
-      if (!snap.exists()) return;
+      if (!snap.exists()) { dispatchEvent(new CustomEvent("telao:perfil", { detail: { uid, excluido: true } })); return; }
       const p = snap.data();
       marcarChegada("perfil:" + uid, p.visto);
       S.perfis.set(uid, p);
+      dispatchEvent(new CustomEvent("telao:perfil", { detail: { uid } }));
       agendarRender();
     }, () => {}));
   }

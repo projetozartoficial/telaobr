@@ -1,0 +1,14 @@
+# Segredos e configurações locais: NUNCA subir pro GitHub
+.env
+.env.*
+*.env
+*.pem
+*.key
+serviceAccount*.json
+*-firebase-adminsdk-*.json
+firebase-debug.log
+firestore-debug.log
+.firebase/
+node_modules/
+.DS_Store
+Thumbs.db
